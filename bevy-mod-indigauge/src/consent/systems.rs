@@ -96,11 +96,15 @@ pub fn enforce_consent_gate(
   mut buffered_events: ResMut<BufferedEvents>,
   mut queue_receiver: Option<ResMut<EventQueueReceiver>>,
   remote: Option<ResMut<crate::remote_config::RemoteConfigService>>,
+  attempt: Option<ResMut<crate::session::resources::SessionStartAttempt>>,
 ) {
   if consent_state.choice == IndigaugeConsentChoice::Accepted {
     return;
   }
 
+  if let Some(mut attempt) = attempt {
+    attempt.cancel(&mut commands);
+  }
   if let Some(mut remote) = remote {
     remote.clear();
   }

@@ -63,11 +63,13 @@ fn remote_config_public_api_real_http_session_and_exposure() {
       (409, json!({})),
       (200, resolution(8, json!({"flag":false}), "control")),
       (200, json!({"recorded":true})),
+      (200, json!({"recorded":false})),
       (503, json!({})),
       (200, resolution(9, json!({"flag":true}), "treatment")),
       (401, json!({})),
       (429, json!({})),
       (200, json!({"unexpected":true})),
+      (200, resolution(10, json!({"huge":"x".repeat(512*1024)}), "control")),
     ];
     for (index, (status, body)) in responses.into_iter().enumerate() {
       let (mut stream, _) = listener.accept().unwrap();
@@ -76,7 +78,7 @@ fn remote_config_public_api_real_http_session_and_exposure() {
       assert!(request.1.contains("x-indigauge-key: session-"));
       assert!(!request.1.contains("game-key"));
       observed.lock().unwrap().push(request);
-      if index == 5 {
+      if index == 6 {
         arrived_tx.send(()).unwrap();
         release_rx.recv_timeout(Duration::from_secs(4)).unwrap();
       }
@@ -122,9 +124,11 @@ fn remote_config_public_api_real_http_session_and_exposure() {
     assert_eq!(new_ticket.variant(), ExperimentVariant::Control);
     assert_eq!(client.record_exposure(new_ticket.clone()).await, Ok(ExposureOutcome::Recorded));
     assert_eq!(client.record_exposure(new_ticket).await, Ok(ExposureOutcome::AlreadyRecorded));
-    assert_eq!(requests.lock().unwrap().len(), 4);
+    assert_eq!(requests.lock().unwrap().len(), 5);
+    let previous_ticket = next.exposure_ticket(ID).unwrap();
     client.sync_session(Some("session-b"));
     assert_eq!(next.revision(), None);
+    assert_eq!(client.record_exposure(previous_ticket).await.err(), Some(RemoteConfigError::Stale));
     assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::Http(503)));
     assert!(client.snapshot().boolean("flag", true));
     assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::Backoff));
@@ -147,6 +151,9 @@ fn remote_config_public_api_real_http_session_and_exposure() {
     assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::Http(429)));
     assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::Backoff));
     client.sync_session(Some("session-f"));
+    assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::InvalidResponse));
+    assert_eq!(client.snapshot().revision(), None);
+    client.sync_session(Some("session-g"));
     assert_eq!(client.refresh().await.err(), Some(RemoteConfigError::InvalidResponse));
     assert_eq!(client.snapshot().revision(), None);
     client.sync_session(None);

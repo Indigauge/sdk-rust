@@ -100,12 +100,12 @@ boundary (e.g. main menu, level load); do not poll every frame. Missing or
 wrongly typed values use your bundled defaults, and a successful response
 replaces the whole snapshot. A failed request invalidates remote values.
 Previously held snapshots become unavailable on replacement, consent
-transition, session change, or failure. No configuration is read from disk.
+transition, session change, or failure. No configuration is read from disk. Remote JSON decoding is limited to 512 KiB; requests use the SDK transport timeout and the server also bounds configuration size.
 One operation at a time is allowed; repeated refreshes have a two-second
-minimum interval and failures back off exponentially, honoring numeric
+minimum interval and failures back off for at least five seconds, honoring numeric
 Retry-After. A 401/403 blocks requests until a new session; 409 refreshes
 instead of replaying or manufacturing an exposure. Fetching or reading never
-records exposure. Both first and repeated exposure responses are successful
+records exposure. Exposure deduplication is authoritative on the server; report only when the assigned variant has actually been applied, not every frame. Both first and repeated exposure responses are successful
 (`Recorded` or `AlreadyRecorded`).
 
 The client checks session and consent epochs before a request and before

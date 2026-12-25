@@ -41,7 +41,11 @@ pub fn observe_start_session_event(
   mut attempt: ResMut<SessionStartAttempt>,
   #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
 ) {
-  if get_active_session_start_instant().is_some() || attempt.0.is_some() {
+  let epochs = (session_generation(), consent_generation());
+  if !attempt.is_current(epochs) || !matches!(**ig.mode, IndigaugeMode::Live) {
+    attempt.cancel(&mut cmd);
+  }
+  if get_active_session_start_instant().is_some() || attempt.pending() {
     if **ig.log_level <= IndigaugeLogLevel::Warn {
       warn!("Session already started");
     }
@@ -90,11 +94,12 @@ pub fn observe_start_session_event(
 
   match ig.runtime_client().start_session(&payload) {
     Ok(reqwest_client) => {
-      attempt.0 = Some((session_generation(), consent_generation()));
-      ig.reqwest_client
+      let request = ig
+        .reqwest_client
         .send(reqwest_client)
         .on_response(on_start_session_response)
         .on_error(on_start_session_error);
+      attempt.set(request.id(), epochs);
     },
     Err(err) => {
       error!("Failed to create session post client: {}", err);
@@ -113,8 +118,10 @@ pub fn on_start_session_response(
   mut attempt: ResMut<SessionStartAttempt>,
   #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
 ) {
-  let valid_attempt =
-    attempt.0.take() == Some((session_generation(), consent_generation())) && matches!(**mode, IndigaugeMode::Live);
+  let Some(epochs) = attempt.take_for(trigger.event().entity) else {
+    return;
+  };
+  let valid_attempt = epochs == (session_generation(), consent_generation()) && matches!(**mode, IndigaugeMode::Live);
   #[cfg(feature = "consent")]
   let valid_attempt = valid_attempt && consent_state.is_accepted();
   if !valid_attempt {
@@ -149,10 +156,16 @@ pub fn on_start_session_error(
   mut commands: Commands,
   log_level: Res<BevyIndigaugeLogLevel>,
 ) {
+  let Some(epochs) = attempt.take_for(trigger.event().entity) else {
+    return;
+  };
+  if epochs != (session_generation(), consent_generation()) {
+    commands.trigger(IndigaugeInitDoneEvent::Skipped("Session or consent changed while starting".to_string()));
+    return;
+  }
   if **log_level <= IndigaugeLogLevel::Error {
     error!(message = "Create session post request failed", error = %trigger.event().error);
   }
-  attempt.0 = None;
   commands.trigger(IndigaugeInitDoneEvent::Failure("Create session post request failed".to_string()));
 }
 

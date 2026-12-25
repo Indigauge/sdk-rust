@@ -1,4 +1,7 @@
-use std::ops::{Deref, DerefMut};
+use std::{
+  future::Future,
+  ops::{Deref, DerefMut},
+};
 
 use bevy::{
   ecs::system::{EntityCommands, IntoObserverSystem, SystemParam},
@@ -76,7 +79,6 @@ impl ReqwestPlugin {
 pub struct BevyReqwestBuilder<'a>(EntityCommands<'a>);
 
 impl<'a> BevyReqwestBuilder<'a> {
-  #[cfg(feature = "feedback")]
   pub(crate) fn id(&self) -> Entity {
     self.0.id()
   }
@@ -147,25 +149,8 @@ impl<'w, 's> BevyReqwest<'w, 's> {
   }
 
   fn create_inflight_task(&self, request: reqwest::Request) -> ReqwestInflight {
-    let pool = IoTaskPool::get();
     let client = self.client.0.clone();
-
-    #[cfg(target_family = "wasm")]
-    let task = {
-      let (tx, receiver) = bounded(1);
-      pool
-        .spawn(async move {
-          let outcome = perform_request(client, request).await;
-          tx.send(outcome).ok();
-        })
-        .detach();
-      receiver
-    };
-
-    #[cfg(not(target_family = "wasm"))]
-    let task = { pool.spawn(async move { async_compat::Compat::new(perform_request(client, request)).await }) };
-
-    ReqwestInflight::new(task)
+    ReqwestInflight(AsyncRequest::spawn(async move { perform_request(client, request).await }))
   }
 }
 
@@ -203,38 +188,75 @@ impl DerefMut for ReqwestClient {
   }
 }
 
+/// Shared, bounded asynchronous operation slot for HTTP and typed core SDK tasks.
+/// Dropping a native pending slot cancels the task; WASM receivers discard late
+/// results. The SDK core also invalidates requests by their captured scope.
+pub(crate) enum AsyncRequest<T> {
+  Idle,
+  #[cfg(not(target_family = "wasm"))]
+  Pending(Task<T>),
+  #[cfg(target_family = "wasm")]
+  Pending(Receiver<T>),
+  Complete(T),
+}
+
+impl<T: Send + 'static> AsyncRequest<T> {
+  #[cfg(not(target_family = "wasm"))]
+  pub(crate) fn spawn(request: impl Future<Output = T> + Send + 'static) -> Self {
+    Self::Pending(IoTaskPool::get().spawn(async_compat::Compat::new(request)))
+  }
+
+  #[cfg(target_family = "wasm")]
+  pub(crate) fn spawn(request: impl Future<Output = T> + 'static) -> Self {
+    let (tx, rx) = bounded(1);
+    IoTaskPool::get()
+      .spawn(async move {
+        let _ = tx.send(request.await);
+      })
+      .detach();
+    Self::Pending(rx)
+  }
+
+  fn poll(&mut self) {
+    let Self::Pending(task) = self else {
+      return;
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let result = future::block_on(future::poll_once(task));
+    #[cfg(target_family = "wasm")]
+    let result = task.try_recv().ok();
+    if let Some(result) = result {
+      *self = Self::Complete(result);
+    }
+  }
+
+  /// Poll once without blocking, retaining a completed result until consumed.
+  pub(crate) fn is_pending(&mut self) -> bool {
+    self.poll();
+    matches!(self, Self::Pending(_))
+  }
+
+  pub(crate) fn take_result(&mut self) -> Option<T> {
+    self.poll();
+    if matches!(self, Self::Complete(_))
+      && let Self::Complete(result) = std::mem::replace(self, Self::Idle)
+    {
+      Some(result)
+    } else {
+      None
+    }
+  }
+}
+
 type InflightResult = Result<SdkResponse, reqwest::Error>;
 
 #[derive(Component)]
 #[component(storage = "SparseSet")]
-pub struct ReqwestInflight {
-  #[cfg(not(target_family = "wasm"))]
-  result: Task<InflightResult>,
-  #[cfg(target_family = "wasm")]
-  result: Receiver<InflightResult>,
-}
+pub struct ReqwestInflight(AsyncRequest<InflightResult>);
 
 impl ReqwestInflight {
   fn poll(&mut self) -> Option<InflightResult> {
-    #[cfg(target_family = "wasm")]
-    {
-      self.result.try_recv().ok()
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    {
-      future::block_on(future::poll_once(&mut self.result))
-    }
-  }
-
-  #[cfg(target_family = "wasm")]
-  fn new(result: Receiver<InflightResult>) -> Self {
-    Self { result }
-  }
-
-  #[cfg(not(target_family = "wasm"))]
-  fn new(result: Task<InflightResult>) -> Self {
-    Self { result }
+    self.0.take_result()
   }
 }
 

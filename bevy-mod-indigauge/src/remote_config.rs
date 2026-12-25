@@ -1,114 +1,47 @@
-use bevy::{ecs::system::SystemParam, prelude::*, tasks::IoTaskPool};
+use bevy::{ecs::system::SystemParam, prelude::*};
 use indigauge_core::{
   remote_config::{ExposureOutcome, ExposureTicket, RemoteConfigClient, RemoteConfigError, RemoteConfigSnapshot},
-  state::{consent_generation, get_active_session_start_instant, session_generation, telemetry_consent_granted},
-  types::IndigaugeConfig,
+  state::{get_active_session_start_instant, telemetry_consent_granted},
+  types::{IndigaugeConfig, IndigaugeMode},
 };
-use std::future::Future;
-
-use crate::{config::BevyIndigaugeMode, session::resources::SessionApiKey};
 
 #[cfg(feature = "consent")]
 use crate::consent::resources::IndigaugeConsentState;
+use crate::{config::BevyIndigaugeMode, http_runtime::AsyncRequest, session::resources::SessionApiKey};
 
 type RefreshResult = Result<(), RemoteConfigError>;
 type ExposureResult = Result<ExposureOutcome, RemoteConfigError>;
 
-#[cfg(not(target_family = "wasm"))]
-struct Pending<T>(bevy::tasks::Task<T>);
-
-#[cfg(target_family = "wasm")]
-struct Pending<T>(crossbeam_channel::Receiver<T>);
-
-impl<T: Send + 'static> Pending<T> {
-  #[cfg(not(target_family = "wasm"))]
-  fn spawn(future: impl Future<Output = T> + Send + 'static) -> Self {
-    Self(IoTaskPool::get().spawn(async_compat::Compat::new(future)))
-  }
-
-  #[cfg(target_family = "wasm")]
-  fn spawn(future: impl Future<Output = T> + 'static) -> Self {
-    let (tx, rx) = crossbeam_channel::bounded(1);
-    IoTaskPool::get()
-      .spawn(async move {
-        let _ = tx.send(future.await);
-      })
-      .detach();
-    Self(rx)
-  }
-
-  #[cfg(not(target_family = "wasm"))]
-  fn poll(&mut self) -> Option<T> {
-    futures_lite::future::block_on(futures_lite::future::poll_once(&mut self.0))
-  }
-
-  #[cfg(target_family = "wasm")]
-  fn poll(&mut self) -> Option<T> {
-    self.0.try_recv().ok()
-  }
-}
-
-/// Per-App remote configuration service. Access through [BevyRemoteConfig] so
-/// every operation checks the current session, SDK mode and consent.
+/// Per-App service; use [BevyRemoteConfig] to access the active session.
 #[derive(Resource)]
 pub struct RemoteConfigService {
   client: RemoteConfigClient,
-  token: Option<String>,
-  generation: (u64, u64),
-  refresh: Option<Pending<RefreshResult>>,
-  exposure: Option<Pending<ExposureResult>>,
-  refresh_result: Option<RefreshResult>,
-  exposure_result: Option<ExposureResult>,
+  refresh: AsyncRequest<RefreshResult>,
+  exposure: AsyncRequest<ExposureResult>,
 }
 
 impl RemoteConfigService {
   pub(crate) fn new(config: IndigaugeConfig) -> Self {
     Self {
       client: RemoteConfigClient::new(config),
-      token: None,
-      generation: (session_generation(), consent_generation()),
-      refresh: None,
-      exposure: None,
-      refresh_result: None,
-      exposure_result: None,
+      refresh: AsyncRequest::Idle,
+      exposure: AsyncRequest::Idle,
     }
   }
 
   pub(crate) fn clear(&mut self) {
     self.client.sync_session(None);
-    self.token = None;
-    self.refresh = None;
-    self.exposure = None;
-    self.refresh_result = None;
-    self.exposure_result = None;
+    self.clear_requests();
   }
 
-  fn synchronize(&mut self, token: Option<&str>) -> bool {
-    let generation = (session_generation(), consent_generation());
-    if self.token.as_deref() != token || self.generation != generation {
-      self.clear();
-      self.token = token.map(str::to_owned);
-      self.generation = generation;
-    }
-    self.client.sync_session(token);
-    token.is_some()
-  }
-
-  fn poll(&mut self) {
-    if let Some(result) = self.refresh.as_mut().and_then(Pending::poll) {
-      self.refresh = None;
-      self.refresh_result = Some(result);
-    }
-    if let Some(result) = self.exposure.as_mut().and_then(Pending::poll) {
-      self.exposure = None;
-      self.exposure_result = Some(result);
-    }
+  fn clear_requests(&mut self) {
+    self.refresh = AsyncRequest::Idle;
+    self.exposure = AsyncRequest::Idle;
   }
 }
 
-/// Frame-friendly access to the current remote config and experiment assignment.
-/// No HTTP request runs on the game's main thread. Fetching is explicit; neither
-/// fetching nor reading a flag automatically records an experiment exposure.
+/// Nonblocking configuration and experiment access. Fetch and exposure are
+/// explicit; reading a value never records exposure.
 #[derive(SystemParam)]
 pub struct BevyRemoteConfig<'w> {
   service: ResMut<'w, RemoteConfigService>,
@@ -120,76 +53,64 @@ pub struct BevyRemoteConfig<'w> {
 
 impl BevyRemoteConfig<'_> {
   fn synchronize(&mut self) -> bool {
-    let active = matches!(**self.mode, indigauge_core::types::IndigaugeMode::Live)
+    let active = matches!(**self.mode, IndigaugeMode::Live)
       && get_active_session_start_instant().is_some()
       && telemetry_consent_granted();
     #[cfg(feature = "consent")]
     let active = active && self.consent.is_accepted();
-    let token = if active {
-      self.key.as_ref().map(|key| key.0.as_str())
-    } else {
-      None
-    };
-    self.service.synchronize(token)
+    let token = self.key.as_ref().filter(|_| active).map(|key| key.0.as_str());
+    if self.service.client.sync_session(token) || token.is_none() {
+      self.service.clear_requests();
+    }
+    token.is_some()
   }
 
-  /// Get an immutable snapshot of the current configuration. Keys absent from
-  /// the snapshot use caller-supplied local defaults. Obtain a fresh snapshot
-  /// at the point of use instead of storing values across players/sessions.
+  /// Read current values, falling back to local defaults. Obtain the snapshot
+  /// at point of use; core invalidates stale views on scope change.
   pub fn snapshot(&mut self) -> RemoteConfigSnapshot {
     self.synchronize();
     self.service.client.snapshot()
   }
 
-  /// Queue a nonblocking resolve for the active, consenting live session.
-  /// Returns false if no eligible session exists or a resolve is in progress.
-  /// The core enforces request backoff and deduplication.
+  /// Queue a resolve for the active, consenting live session. Returns false
+  /// when ineligible or when a refresh is pending.
   pub fn refresh(&mut self) -> bool {
-    if !self.synchronize() || self.service.refresh.is_some() {
+    if !self.synchronize() || self.service.refresh.is_pending() {
       return false;
     }
-    self.service.refresh_result = None;
     let request = self.service.client.refresh();
-    self.service.refresh = Some(Pending::spawn(async move { request.await.map(|_| ()) }));
+    self.service.refresh = AsyncRequest::spawn(async move { request.await.map(|_| ()) });
     true
   }
 
-  /// Queue exposure of an assignment that has actually influenced gameplay.
-  /// The ticket must come from the snapshot applied by the game. A stale
-  /// ticket is rejected; never substitute another assignment/revision.
-  /// Returns false if ineligible or an exposure is already in progress.
+  /// Queue the exact ticket from the variant actually applied in gameplay.
+  /// Returns false when ineligible or when an exposure is pending.
   pub fn record_exposure(&mut self, ticket: ExposureTicket) -> bool {
-    if !self.synchronize() || self.service.exposure.is_some() {
+    if !self.synchronize() || self.service.exposure.is_pending() {
       return false;
     }
-    self.service.exposure_result = None;
     let client = self.service.client.clone();
-    self.service.exposure = Some(Pending::spawn(async move { client.record_exposure(ticket).await }));
+    self.service.exposure = AsyncRequest::spawn(async move { client.record_exposure(ticket).await });
     true
   }
 
-  /// Retrieve the latest completed refresh result once. Read the current
-  /// snapshot separately; it is invalidated by lifecycle and consent changes.
+  /// Consume the latest completed refresh result once.
   pub fn take_refresh_result(&mut self) -> Option<RefreshResult> {
     self.synchronize();
-    self.service.poll();
-    self.service.refresh_result.take()
+    self.service.refresh.take_result()
   }
 
-  /// Retrieve the latest completed exposure result once. Await the accepted
-  /// outcome before emitting related conversion telemetry where appropriate.
+  /// Consume the latest completed exposure result once, before emitting
+  /// related conversion telemetry.
   pub fn take_exposure_result(&mut self) -> Option<ExposureResult> {
     self.synchronize();
-    self.service.poll();
-    self.service.exposure_result.take()
+    self.service.exposure.take_result()
   }
 }
 
 pub(crate) fn maintain_remote_config(mut remote: BevyRemoteConfig) {
   remote.synchronize();
-  remote.service.poll();
 }
-
 #[cfg(all(
   test,
   feature = "consent",

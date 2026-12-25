@@ -2,8 +2,8 @@ use std::fmt::Debug;
 
 use bytes::Bytes;
 use indigauge_types::prelude::{
-  ApiResponse, BatchEventPayload, EventPayload, FeedbackPayload, IndigaugeConfig, IndigaugeLogLevel,
-  StartSessionPayload,
+  ApiResponse, BatchEventPayload, EventPayload, ExperimentExposure, FeedbackPayload, IndigaugeConfig,
+  IndigaugeLogLevel, StartSessionPayload,
 };
 #[cfg(not(target_family = "wasm"))]
 use reqwest::blocking::{Client as BlockingClient, Request as BlockingRequest};
@@ -164,6 +164,42 @@ impl<'a> SdkHttpClient<'a> {
     send_request(self.client, request).await
   }
 
+  fn request_builder(&self, method: Method, path: &str, api_key: &str) -> reqwest::RequestBuilder {
+    self
+      .client
+      .request(method, self.config.api_url(path))
+      .timeout(self.config.request_timeout())
+      .header("X-Indigauge-Key", api_key)
+      .header(USER_CONSENT_HEADER_NAME, user_consent_header_value())
+  }
+
+  pub(crate) fn remote_config_request(
+    &self,
+    token: &str,
+    exposure: Option<&ExperimentExposure>,
+  ) -> Result<Request, SdkBuildError> {
+    let mut request = self.request_builder(
+      Method::POST,
+      if exposure.is_some() {
+        "remote-config/exposure"
+      } else {
+        "remote-config/resolve"
+      },
+      token,
+    );
+    if let Some(exposure) = exposure {
+      request = request.json(exposure);
+    }
+    let mut request = request.build()?;
+    if let Some(key) = request.headers_mut().get_mut("X-Indigauge-Key") {
+      key.set_sensitive(true);
+    }
+    request
+      .headers_mut()
+      .insert(USER_CONSENT_HEADER_NAME, reqwest::header::HeaderValue::from_static("true"));
+    Ok(request)
+  }
+
   fn json_request<T: Serialize>(
     &self,
     method: Method,
@@ -172,12 +208,8 @@ impl<'a> SdkHttpClient<'a> {
     payload: &T,
   ) -> Result<Request, SdkBuildError> {
     let request = self
-      .client
-      .request(method, self.config.api_url(path))
-      .timeout(self.config.request_timeout())
+      .request_builder(method, path, api_key)
       .header("Content-Type", "application/json")
-      .header("X-Indigauge-Key", api_key)
-      .header(USER_CONSENT_HEADER_NAME, user_consent_header_value())
       .json(payload)
       .build()?;
 
@@ -358,7 +390,6 @@ pub async fn send_request(client: &Client, request: Request) -> Result<SdkRespon
   let body = response.bytes().await?;
   Ok(SdkResponse { body, status, headers })
 }
-
 #[cfg(not(target_family = "wasm"))]
 /// Executes a blocking request using the provided client and returns body + parts.
 pub fn send_request_blocking(client: &BlockingClient, request: BlockingRequest) -> Result<SdkResponse, reqwest::Error> {
