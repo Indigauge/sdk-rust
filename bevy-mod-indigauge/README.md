@@ -337,12 +337,12 @@ The plugin performs network requests on the I/O task pool and polls results with
 use bevy::prelude::*;
 use bevy_mod_indigauge::prelude::*;
 
-fn refresh_for_level(mut remote: BevyRemoteConfig) {
+fn refresh_for_level(mut remote: IndigaugeRemoteConfig) {
   // Returns false if a fetch is already in flight or the session is ineligible.
   remote.refresh();
 }
 
-fn begin_tutorial(mut remote: BevyRemoteConfig) {
+fn begin_tutorial(mut remote: IndigaugeRemoteConfig) {
   let snapshot = remote.snapshot();
   let enabled = snapshot.boolean("tutorial.enabled", true);
   let steps = snapshot.number("tutorial.steps", 3.0);
@@ -358,7 +358,7 @@ fn begin_tutorial(mut remote: BevyRemoteConfig) {
   }
 }
 
-fn poll_exposure(mut remote: BevyRemoteConfig) {
+fn poll_exposure(mut remote: IndigaugeRemoteConfig) {
   if let Some(Ok(ExposureOutcome::Recorded | ExposureOutcome::AlreadyRecorded)) =
     remote.take_exposure_result()
   {

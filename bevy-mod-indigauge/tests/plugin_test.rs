@@ -38,7 +38,7 @@ fn test_plugin_init() {
   // Run one update to trigger startup systems
   app.update();
 
-  assert!(app.world().contains_resource::<BevyIndigaugeMode>());
+  assert!(app.world().contains_resource::<IndigaugeModeResource>());
 }
 
 #[test]
@@ -48,6 +48,6 @@ fn test_disabled_mode() {
 
   app.update();
 
-  let mode = app.world().resource::<BevyIndigaugeMode>();
+  let mode = app.world().resource::<IndigaugeModeResource>();
   assert_eq!(**mode, IndigaugeMode::Disabled);
 }

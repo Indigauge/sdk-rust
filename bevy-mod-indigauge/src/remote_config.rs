@@ -7,12 +7,12 @@ use indigauge_core::{
 
 #[cfg(feature = "consent")]
 use crate::consent::resources::IndigaugeConsentState;
-use crate::{config::BevyIndigaugeMode, http_runtime::AsyncRequest, session::resources::SessionApiKey};
+use crate::{config::IndigaugeModeResource, http_runtime::AsyncRequest, session::resources::SessionApiKey};
 
 type RefreshResult = Result<(), RemoteConfigError>;
 type ExposureResult = Result<ExposureOutcome, RemoteConfigError>;
 
-/// Per-App service; use [BevyRemoteConfig] to access the active session.
+/// Per-App service; use [IndigaugeRemoteConfig] to access the active session.
 #[derive(Resource)]
 pub struct RemoteConfigService {
   client: RemoteConfigClient,
@@ -43,15 +43,15 @@ impl RemoteConfigService {
 /// Nonblocking configuration and experiment access. Fetch and exposure are
 /// explicit; reading a value never records exposure.
 #[derive(SystemParam)]
-pub struct BevyRemoteConfig<'w> {
+pub struct IndigaugeRemoteConfig<'w> {
   service: ResMut<'w, RemoteConfigService>,
-  mode: Res<'w, BevyIndigaugeMode>,
+  mode: Res<'w, IndigaugeModeResource>,
   key: Option<Res<'w, SessionApiKey>>,
   #[cfg(feature = "consent")]
   consent: Res<'w, IndigaugeConsentState>,
 }
 
-impl BevyRemoteConfig<'_> {
+impl IndigaugeRemoteConfig<'_> {
   fn synchronize(&mut self) -> bool {
     let active = matches!(**self.mode, IndigaugeMode::Live)
       && get_active_session_start_instant().is_some()
@@ -108,7 +108,7 @@ impl BevyRemoteConfig<'_> {
   }
 }
 
-pub(crate) fn maintain_remote_config(mut remote: BevyRemoteConfig) {
+pub(crate) fn maintain_remote_config(mut remote: IndigaugeRemoteConfig) {
   remote.synchronize();
 }
 #[cfg(all(
@@ -119,7 +119,7 @@ pub(crate) fn maintain_remote_config(mut remote: BevyRemoteConfig) {
 ))]
 mod tests {
   use super::*;
-  use crate::{config::BevyIndigaugeConfig, consent::resources::IndigaugeConsentChoice, prelude::*};
+  use crate::{config::IndigaugeConfigResource, consent::resources::IndigaugeConsentChoice, prelude::*};
   use bevy::{
     ecs::system::RunSystemOnce,
     render::{
@@ -221,7 +221,7 @@ mod tests {
       app.update();
       if let Some(outcome) = app
         .world_mut()
-        .run_system_once(|mut remote: BevyRemoteConfig| remote.take_refresh_result())
+        .run_system_once(|mut remote: IndigaugeRemoteConfig| remote.take_refresh_result())
         .unwrap()
       {
         return outcome;
@@ -261,7 +261,7 @@ mod tests {
     );
     let config = IndigaugeConfig::new("ig-remote-config-local-test", "mock-public-key", "1.0.0").with_api_base(base);
     app
-      .insert_resource(BevyIndigaugeConfig(config.clone()))
+      .insert_resource(IndigaugeConfigResource(config.clone()))
       .insert_resource(RemoteConfigService::new(config));
     app.insert_resource(IndigaugeConsentState {
       choice: IndigaugeConsentChoice::Declined,
@@ -270,7 +270,7 @@ mod tests {
     app.update();
     let before = app
       .world_mut()
-      .run_system_once(|mut remote: BevyRemoteConfig| {
+      .run_system_once(|mut remote: IndigaugeRemoteConfig| {
         assert!(!remote.refresh());
         remote.snapshot()
       })
@@ -281,7 +281,7 @@ mod tests {
 
     clear_session_start_instant();
     set_session_start_instant(Instant::now()).unwrap();
-    app.insert_resource(BevyIndigaugeMode(IndigaugeMode::Live));
+    app.insert_resource(IndigaugeModeResource(IndigaugeMode::Live));
     app.insert_resource(SessionApiKey::new("mock-session-token"));
     app.insert_resource(IndigaugeConsentState {
       choice: IndigaugeConsentChoice::Accepted,
@@ -290,7 +290,7 @@ mod tests {
     set_telemetry_consent(true);
     app
       .world_mut()
-      .run_system_once(|mut remote: BevyRemoteConfig| {
+      .run_system_once(|mut remote: IndigaugeRemoteConfig| {
         assert!(remote.refresh());
         assert!(!remote.refresh(), "duplicate request must be coalesced");
       })
@@ -304,7 +304,7 @@ mod tests {
     assert!(request.contains("x-indigauge-user-consent: true"));
     let snapshot = app
       .world_mut()
-      .run_system_once(|mut remote: BevyRemoteConfig| remote.snapshot())
+      .run_system_once(|mut remote: IndigaugeRemoteConfig| remote.snapshot())
       .unwrap();
     assert_eq!(snapshot.revision(), Some(7));
     assert!(snapshot.boolean("tutorial.enabled", false));
@@ -316,14 +316,14 @@ mod tests {
     let stale = ticket.clone();
     app
       .world_mut()
-      .run_system_once(move |mut remote: BevyRemoteConfig| assert!(remote.record_exposure(ticket.clone())))
+      .run_system_once(move |mut remote: IndigaugeRemoteConfig| assert!(remote.record_exposure(ticket.clone())))
       .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
       app.update();
       if let Some(result) = app
         .world_mut()
-        .run_system_once(|mut remote: BevyRemoteConfig| remote.take_exposure_result())
+        .run_system_once(|mut remote: IndigaugeRemoteConfig| remote.take_exposure_result())
         .unwrap()
       {
         assert_eq!(result, Ok(ExposureOutcome::Recorded));
@@ -340,7 +340,7 @@ mod tests {
     thread::sleep(Duration::from_millis(2100));
     app
       .world_mut()
-      .run_system_once(|mut remote: BevyRemoteConfig| assert!(remote.refresh()))
+      .run_system_once(|mut remote: IndigaugeRemoteConfig| assert!(remote.refresh()))
       .unwrap();
     assert!(
       requests
@@ -358,7 +358,7 @@ mod tests {
     assert!(!snapshot.boolean("tutorial.enabled", false), "old snapshot must be revoked");
     app
       .world_mut()
-      .run_system_once(move |mut remote: BevyRemoteConfig| {
+      .run_system_once(move |mut remote: IndigaugeRemoteConfig| {
         assert!(!remote.refresh());
         assert!(!remote.record_exposure(stale.clone()));
         assert_eq!(remote.snapshot().revision(), None);

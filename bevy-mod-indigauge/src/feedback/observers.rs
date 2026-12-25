@@ -6,7 +6,7 @@ use crate::{
   http_runtime::ReqwestResponseEvent,
   prelude::*,
   session::resources::SessionApiKey,
-  utils::BevyIndigauge,
+  utils::IndigaugeContext,
 };
 use bevy::log::error;
 use bevy::{
@@ -112,7 +112,7 @@ pub fn observe_submit_click(
   mut commands: Commands,
   q_input: Query<&EditableText, With<MessageInput>>,
   mut form: ResMut<FeedbackFormState>,
-  mut ig: BevyIndigauge,
+  mut ig: IndigaugeContext,
   session_key: Res<SessionApiKey>,
   props: Res<FeedbackPanelProps>,
 ) {
@@ -124,7 +124,7 @@ pub fn observe_submit_click(
 pub(crate) fn submit_feedback(
   commands: &mut Commands,
   form: &mut FeedbackFormState,
-  ig: &mut BevyIndigauge,
+  ig: &mut IndigaugeContext,
   session_key: &SessionApiKey,
   props: &FeedbackPanelProps,
   message: String,
@@ -207,7 +207,7 @@ fn maybe_take_screenshot(
   {
     commands.remove_resource::<TakeScreenshot>();
     commands.spawn(Screenshot::primary_window()).observe(
-      move |trigger: On<ScreenshotCaptured>, mut ig: BevyIndigauge, api_key: Res<SessionApiKey>| {
+      move |trigger: On<ScreenshotCaptured>, mut ig: IndigaugeContext, api_key: Res<SessionApiKey>| {
         let img = trigger.event().deref().clone();
 
         match img.try_into_dynamic() {

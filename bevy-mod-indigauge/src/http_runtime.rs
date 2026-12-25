@@ -76,9 +76,9 @@ impl ReqwestPlugin {
   }
 }
 
-pub struct BevyReqwestBuilder<'a>(EntityCommands<'a>);
+pub struct IndigaugeHttpRequestBuilder<'a>(EntityCommands<'a>);
 
-impl<'a> BevyReqwestBuilder<'a> {
+impl<'a> IndigaugeHttpRequestBuilder<'a> {
   pub(crate) fn id(&self) -> Entity {
     self.0.id()
   }
@@ -121,27 +121,27 @@ impl<'a> BevyReqwestBuilder<'a> {
 }
 
 #[derive(SystemParam)]
-pub struct BevyReqwest<'w, 's> {
+pub struct IndigaugeHttp<'w, 's> {
   commands: Commands<'w, 's>,
   client: Res<'w, ReqwestClient>,
 }
 
-impl<'w, 's> BevyReqwest<'w, 's> {
-  pub fn send(&mut self, request: reqwest::Request) -> BevyReqwestBuilder<'_> {
+impl<'w, 's> IndigaugeHttp<'w, 's> {
+  pub fn send(&mut self, request: reqwest::Request) -> IndigaugeHttpRequestBuilder<'_> {
     let inflight = self.create_inflight_task(request);
-    BevyReqwestBuilder(self.commands.spawn((inflight, DespawnReqwestEntity)))
+    IndigaugeHttpRequestBuilder(self.commands.spawn((inflight, DespawnReqwestEntity)))
   }
 
   pub fn send_using_entity(
     &mut self,
     entity: Entity,
     request: reqwest::Request,
-  ) -> Result<BevyReqwestBuilder<'_>, Box<dyn std::error::Error>> {
+  ) -> Result<IndigaugeHttpRequestBuilder<'_>, Box<dyn std::error::Error>> {
     let inflight = self.create_inflight_task(request);
     let mut ec = self.commands.get_entity(entity)?;
     info!("inserting request on entity: {entity:?}");
     ec.insert(inflight);
-    Ok(BevyReqwestBuilder(ec))
+    Ok(IndigaugeHttpRequestBuilder(ec))
   }
 
   pub fn client(&self) -> &reqwest::Client {
@@ -154,7 +154,7 @@ impl<'w, 's> BevyReqwest<'w, 's> {
   }
 }
 
-impl<'w, 's> Deref for BevyReqwest<'w, 's> {
+impl<'w, 's> Deref for IndigaugeHttp<'w, 's> {
   type Target = reqwest::Client;
 
   fn deref(&self) -> &Self::Target {

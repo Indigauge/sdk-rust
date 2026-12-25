@@ -25,7 +25,11 @@ pub mod prelude {
     validate_event_type_compile_time,
   };
 
-  pub use crate::config::{BevyIndigaugeLogLevel, BevyIndigaugeMode};
+  #[deprecated(note = "Use IndigaugeLogLevelResource instead")]
+  pub use crate::config::IndigaugeLogLevelResource as BevyIndigaugeLogLevel;
+  #[deprecated(note = "Use IndigaugeModeResource instead")]
+  pub use crate::config::IndigaugeModeResource as BevyIndigaugeMode;
+  pub use crate::config::{IndigaugeLogLevelResource, IndigaugeModeResource};
   pub use indigauge_core::state::enqueue;
 
   #[cfg(feature = "consent")]
@@ -40,7 +44,7 @@ pub mod prelude {
     types::{FeedbackCategory, FeedbackSpawnPosition},
   };
   pub use crate::plugin::IndigaugePlugin;
-  pub use crate::remote_config::BevyRemoteConfig;
+  pub use crate::remote_config::IndigaugeRemoteConfig;
   pub use crate::session::observers::switch_state_after_session_init;
   pub use crate::session::systems::{end_session, start_default_session};
   pub use crate::session::{

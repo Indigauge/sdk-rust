@@ -6,13 +6,13 @@ use serde::Serialize;
 use crate::{
   prelude::{EmptySessionMeta, StartSessionEvent},
   session::resources::{SessionApiKey, SessionMeta},
-  utils::BevyIndigauge,
+  utils::IndigaugeContext,
 };
 
 /// Ends the active session when exit events are observed.
 pub fn handle_exit_event<E>(
   exit_events: MessageReader<E>,
-  ig: BevyIndigauge,
+  ig: IndigaugeContext,
   session_key: Option<Res<SessionApiKey>>,
   commands: Commands,
   remote: Option<ResMut<RemoteConfigService>>,
@@ -91,7 +91,7 @@ pub fn start_default_session(mut commands: Commands) {
 /// }
 /// ```
 pub fn end_session(
-  mut ig: BevyIndigauge,
+  mut ig: IndigaugeContext,
   session_key: Res<SessionApiKey>,
   mut commands: Commands,
   remote: Option<ResMut<RemoteConfigService>>,
@@ -143,7 +143,7 @@ where
 pub(crate) fn update_metadata<M>(
   mut session_meta: ResMut<SessionMeta<M>>,
   metadata: Option<Res<M>>,
-  mut ig: BevyIndigauge,
+  mut ig: IndigaugeContext,
   session_key: Option<Res<SessionApiKey>>,
 ) where
   M: Resource + Serialize,

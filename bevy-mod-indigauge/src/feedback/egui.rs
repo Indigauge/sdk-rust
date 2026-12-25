@@ -9,7 +9,7 @@ use crate::{
     types::FeedbackSpawnPosition,
   },
   session::resources::SessionApiKey,
-  utils::BevyIndigauge,
+  utils::IndigaugeContext,
 };
 
 /// Spawns a marker entity used to indicate feedback panel presence in egui mode.
@@ -44,7 +44,7 @@ pub fn draw_feedback_ui(
   styles: Res<FeedbackPanelStyles>,
   props: Res<FeedbackPanelProps>,
   mut form: ResMut<FeedbackFormState>,
-  mut ig: BevyIndigauge,
+  mut ig: IndigaugeContext,
   session_key: Res<SessionApiKey>,
 ) {
   if !props.visible {

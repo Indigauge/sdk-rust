@@ -9,12 +9,12 @@ use indigauge_core::types::{
 };
 
 use crate::{
-  config::BevyIndigaugeConfig,
-  config::BevyIndigaugeMode,
+  config::IndigaugeConfigResource,
+  config::IndigaugeModeResource,
   http_runtime::{ReqwestErrorEvent, ReqwestResponseEvent},
   prelude::*,
   session::resources::{SessionApiKey, SessionStartAttempt},
-  utils::BevyIndigauge,
+  utils::IndigaugeContext,
 };
 
 #[cfg(feature = "consent")]
@@ -36,7 +36,7 @@ where
 /// Observer that handles [`StartSessionEvent`] and triggers session startup flow.
 pub fn observe_start_session_event(
   event: On<StartSessionEvent>,
-  #[allow(unused_mut)] mut ig: BevyIndigauge,
+  #[allow(unused_mut)] mut ig: IndigaugeContext,
   mut cmd: Commands,
   mut attempt: ResMut<SessionStartAttempt>,
   #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
@@ -112,9 +112,9 @@ pub fn observe_start_session_event(
 pub fn on_start_session_response(
   trigger: On<ReqwestResponseEvent>,
   mut commands: Commands,
-  ig_config: Res<BevyIndigaugeConfig>,
-  log_level: Res<BevyIndigaugeLogLevel>,
-  mode: Res<BevyIndigaugeMode>,
+  ig_config: Res<IndigaugeConfigResource>,
+  log_level: Res<IndigaugeLogLevelResource>,
+  mode: Res<IndigaugeModeResource>,
   mut attempt: ResMut<SessionStartAttempt>,
   #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
 ) {
@@ -154,7 +154,7 @@ pub fn on_start_session_error(
   trigger: On<ReqwestErrorEvent>,
   mut attempt: ResMut<SessionStartAttempt>,
   mut commands: Commands,
-  log_level: Res<BevyIndigaugeLogLevel>,
+  log_level: Res<IndigaugeLogLevelResource>,
 ) {
   let Some(epochs) = attempt.take_for(trigger.event().entity) else {
     return;
@@ -173,7 +173,7 @@ pub fn on_start_session_error(
 fn start_session(
   commands: &mut Commands,
   response: StartSessionResponse,
-  log_level: &BevyIndigaugeLogLevel,
+  log_level: &IndigaugeLogLevelResource,
   mode: &IndigaugeMode,
   config: &IndigaugeConfig,
 ) {
