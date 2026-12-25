@@ -378,9 +378,74 @@ refresh, but never synthesizes an exposure for another variant or revision.
 Observe `take_refresh_result()` and `take_exposure_result()` before queueing subsequent
 requests; they report completion once. A rejected/busy/backoff operation can be retried
 later if still relevant to the actual displayed variant, not in a tight frame loop.
-The core handles HTTP rate-limit backoff and repeated valid exposure deduplication.
+The SDK handles HTTP rate-limit backoff; the server deduplicates valid repeated exposures.
 Remote config is not a secret store.
 
 Run the native localhost Bevy integration check independently (no production API calls):
 
-    cargo test --locked --offline -p bevy-mod-indigauge --lib remote_config_bevy_public_api -- --ignored --test-threads=1
+~~~sh
+cargo test --locked --offline -p bevy-mod-indigauge --lib remote_config_bevy_public_api -- --ignored --test-threads=1
+~~~
+### Loading configuration before entering a game state
+
+Once the game has established a consenting live session, set the next state
+to `LoadingConfig`. The helper starts the same nonblocking refresh used by
+`IndigaugeRemoteConfig::refresh()`, then triggers
+`IndigaugeRemoteConfigLoadedEvent` exactly once for the accepted load, with
+`result: Result<(), RemoteConfigError>`. Ineligible, busy, backoff, HTTP,
+cancelled, or timed-out loads also finish with an error. No automatic
+exposure is recorded.
+
+```rust,no_run
+use bevy::prelude::*;
+use bevy_mod_indigauge::prelude::*;
+
+#[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GameState {
+    #[default]
+    Menu,
+    LoadingConfig,
+    Playing,
+    OfflineFallback,
+}
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(IndigaugePlugin::<EmptySessionMeta>::default())
+        .init_state::<GameState>()
+        .add_systems(OnEnter(GameState::LoadingConfig), load_remote_config)
+        .add_observer(config_loaded)
+        .run();
+}
+
+fn config_loaded(
+    load: On<IndigaugeRemoteConfigLoadedEvent>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    next.set(match load.result {
+        Ok(()) => GameState::Playing,
+        Err(_) => GameState::OfflineFallback,
+    });
+}
+```
+
+If local defaults are always acceptable, replace the custom observer with
+`.add_observer(switch_state_after_remote_config_load(GameState::Playing))`
+to advance after either outcome, just like the session initialization
+observer helper. Repeated helper calls while one load is pending coalesce
+into its single completion. A separate manual refresh or its unconsumed
+result is left untouched; the helper reports `Busy` in that case.
+For manual calls, continue to use `take_refresh_result()`; the helper alone
+uses the event. Read the snapshot only after the successful completion when
+you need remote values.
+
+The old released prelude names `BevyIndigaugeLogLevel` and
+`BevyIndigaugeMode` remain compatibility aliases. Prefer
+`IndigaugeLogLevelResource` and `IndigaugeModeResource`.
+
+Native state-loading regression (uses a real localhost mock server):
+
+~~~sh
+cargo test --locked --offline -p bevy-mod-indigauge --lib remote_config_state_load -- --ignored --test-threads=1
+~~~
