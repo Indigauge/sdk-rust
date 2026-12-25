@@ -95,16 +95,24 @@ pub fn enforce_consent_gate(
   session_key: Option<Res<SessionApiKey>>,
   mut buffered_events: ResMut<BufferedEvents>,
   mut queue_receiver: Option<ResMut<EventQueueReceiver>>,
+  remote: Option<ResMut<crate::remote_config::RemoteConfigService>>,
 ) {
   if consent_state.choice == IndigaugeConsentChoice::Accepted {
     return;
   }
 
+  if let Some(mut remote) = remote {
+    remote.clear();
+  }
   if session_key.is_some() {
+    #[cfg(feature = "panic_handler")]
+    crate::session::utils::clear_panic_handler();
+    indigauge_core::state::clear_session_start_instant();
     commands.remove_resource::<SessionApiKey>();
   }
 
   buffered_events.events.clear();
+  let _ = indigauge_core::state::drain_pending_events();
 
   if let Some(receiver) = queue_receiver.as_mut() {
     while receiver.try_recv().is_ok() {}

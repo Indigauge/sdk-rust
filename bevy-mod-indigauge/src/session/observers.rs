@@ -13,13 +13,15 @@ use crate::{
   config::BevyIndigaugeMode,
   http_runtime::{ReqwestErrorEvent, ReqwestResponseEvent},
   prelude::*,
-  session::resources::SessionApiKey,
+  session::resources::{SessionApiKey, SessionStartAttempt},
   utils::BevyIndigauge,
 };
 
 #[cfg(feature = "consent")]
 use crate::consent::resources::IndigaugeConsentChoice;
-use indigauge_core::state::{get_global_tx, get_session_start_instant, set_session_start_instant};
+use indigauge_core::state::{
+  consent_generation, get_active_session_start_instant, get_global_tx, session_generation, set_session_start_instant,
+};
 
 /// Returns an observer that advances a Bevy state when session init completes.
 pub fn switch_state_after_session_init<S>(state: S) -> impl FnMut(On<IndigaugeInitDoneEvent>, ResMut<NextState<S>>)
@@ -36,9 +38,10 @@ pub fn observe_start_session_event(
   event: On<StartSessionEvent>,
   #[allow(unused_mut)] mut ig: BevyIndigauge,
   mut cmd: Commands,
+  mut attempt: ResMut<SessionStartAttempt>,
   #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
 ) {
-  if get_session_start_instant().is_some() {
+  if get_active_session_start_instant().is_some() || attempt.0.is_some() {
     if **ig.log_level <= IndigaugeLogLevel::Warn {
       warn!("Session already started");
     }
@@ -87,6 +90,7 @@ pub fn observe_start_session_event(
 
   match ig.runtime_client().start_session(&payload) {
     Ok(reqwest_client) => {
+      attempt.0 = Some((session_generation(), consent_generation()));
       ig.reqwest_client
         .send(reqwest_client)
         .on_response(on_start_session_response)
@@ -106,7 +110,17 @@ pub fn on_start_session_response(
   ig_config: Res<BevyIndigaugeConfig>,
   log_level: Res<BevyIndigaugeLogLevel>,
   mode: Res<BevyIndigaugeMode>,
+  mut attempt: ResMut<SessionStartAttempt>,
+  #[cfg(feature = "consent")] consent_state: Res<crate::consent::resources::IndigaugeConsentState>,
 ) {
+  let valid_attempt =
+    attempt.0.take() == Some((session_generation(), consent_generation())) && matches!(**mode, IndigaugeMode::Live);
+  #[cfg(feature = "consent")]
+  let valid_attempt = valid_attempt && consent_state.is_accepted();
+  if !valid_attempt {
+    commands.trigger(IndigaugeInitDoneEvent::Skipped("Session or consent changed while starting".to_string()));
+    return;
+  }
   let Ok(response) = decode_api_response::<StartSessionResponse>(trigger.event().body()) else {
     if **log_level <= IndigaugeLogLevel::Error {
       error!("Failed to deserialize response");
@@ -131,12 +145,14 @@ pub fn on_start_session_response(
 /// Handles transport-level errors from session start requests.
 pub fn on_start_session_error(
   trigger: On<ReqwestErrorEvent>,
+  mut attempt: ResMut<SessionStartAttempt>,
   mut commands: Commands,
   log_level: Res<BevyIndigaugeLogLevel>,
 ) {
   if **log_level <= IndigaugeLogLevel::Error {
     error!(message = "Create session post request failed", error = %trigger.event().error);
   }
+  attempt.0 = None;
   commands.trigger(IndigaugeInitDoneEvent::Failure("Create session post request failed".to_string()));
 }
 
@@ -172,16 +188,8 @@ fn start_session(
   let key = response.session_token.clone();
 
   #[cfg(feature = "panic_handler")]
-  {
-    use crate::session::utils::panic_handler;
-
-    let session_start = start_instant;
-    let previous_hook = std::panic::take_hook();
-    let indigauge_hook = panic_handler(config.clone(), key.clone(), session_start);
-    std::panic::set_hook(Box::new(move |info| {
-      indigauge_hook(info);
-      previous_hook(info);
-    }));
+  if matches!(*mode, IndigaugeMode::Live) {
+    crate::session::utils::install_panic_handler(config.clone(), key.clone(), start_instant);
   }
 
   commands.insert_resource(SessionApiKey::new(key));

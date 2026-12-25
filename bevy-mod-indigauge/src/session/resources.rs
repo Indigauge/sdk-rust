@@ -12,6 +12,10 @@ impl SessionApiKey {
   }
 }
 
+/// Tracks a pending live start request against current session and consent epochs.
+#[derive(Resource, Default)]
+pub struct SessionStartAttempt(pub(crate) Option<(u64, u64)>);
+
 /// Marker metadata type for integrations that do not use session metadata.
 #[derive(Resource, Serialize)]
 pub struct EmptySessionMeta;

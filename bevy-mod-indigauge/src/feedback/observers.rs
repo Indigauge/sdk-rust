@@ -133,8 +133,8 @@ pub(crate) fn submit_feedback(
     return;
   }
 
-  if let Some(start_instant) = indigauge_core::state::get_session_start_instant() {
-    let elapsed_ms = Instant::now().duration_since(*start_instant).as_millis();
+  if let Some(start_instant) = indigauge_core::state::get_active_session_start_instant() {
+    let elapsed_ms = Instant::now().duration_since(start_instant).as_millis();
 
     let msg = message
       .replace("\r\n", "\n")

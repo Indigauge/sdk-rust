@@ -1,5 +1,5 @@
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use std::{collections::VecDeque, sync::Mutex};
 
@@ -9,10 +9,11 @@ use indigauge_types::prelude::{EventPayload, EventPayloadCtx};
 use crate::event::{QueuedEvent, set_event_dispatcher};
 
 pub(crate) static GLOBAL_TX: OnceLock<Sender<QueuedEvent>> = OnceLock::new();
-pub(crate) static SESSION_START_INSTANT: OnceLock<Instant> = OnceLock::new();
+static SESSION_START_INSTANT: Mutex<Option<Instant>> = Mutex::new(None);
+static FIRST_SESSION_START_INSTANT: OnceLock<Instant> = OnceLock::new();
 static SESSION_GENERATION: AtomicU64 = AtomicU64::new(0);
 pub(crate) static PENDING_EVENTS: OnceLock<Mutex<VecDeque<QueuedEvent>>> = OnceLock::new();
-pub(crate) static TELEMETRY_CONSENT: AtomicBool = AtomicBool::new(false);
+static CONSENT_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn pending_events_lock() -> &'static Mutex<VecDeque<QueuedEvent>> {
   PENDING_EVENTS.get_or_init(|| Mutex::new(VecDeque::new()))
@@ -69,28 +70,52 @@ pub fn get_global_tx() -> Option<&'static Sender<QueuedEvent>> {
 }
 
 pub fn set_session_start_instant(instant: Instant) -> Result<(), Instant> {
-  SESSION_START_INSTANT.set(instant).inspect(|_| {
-    SESSION_GENERATION.fetch_add(1, Ordering::Release);
-  })
+  let mut active = SESSION_START_INSTANT.lock().unwrap_or_else(|p| p.into_inner());
+  if active.is_some() {
+    return Err(instant);
+  }
+  let _ = FIRST_SESSION_START_INSTANT.set(instant);
+  *active = Some(instant);
+  SESSION_GENERATION.fetch_add(1, Ordering::Release);
+  Ok(())
 }
-
+/// Legacy first-ever session timestamp. This reference intentionally stays
+/// unchanged when the session ends or a later session starts.
+#[deprecated(note = "Use get_active_session_start_instant for the current session")]
 pub fn get_session_start_instant() -> Option<&'static Instant> {
-  SESSION_START_INSTANT.get()
+  FIRST_SESSION_START_INSTANT.get()
 }
 
-/// Returns the active session generation, or zero before a session starts.
+/// Timestamp of the currently active session, or None when no session is active.
+pub fn get_active_session_start_instant() -> Option<Instant> {
+  *SESSION_START_INSTANT.lock().unwrap_or_else(|p| p.into_inner())
+}
+/// Invalidates an ended or cancelled session, including in-flight session starts.
+pub fn clear_session_start_instant() {
+  let mut active = SESSION_START_INSTANT.lock().unwrap_or_else(|p| p.into_inner());
+  *active = None;
+  SESSION_GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Monotonic lifecycle generation, initially zero. Changes on start and clear.
 pub fn session_generation() -> u64 {
   SESSION_GENERATION.load(Ordering::Acquire)
 }
 
 /// Sets whether telemetry may be enqueued and transmitted.
 pub fn set_telemetry_consent(consented: bool) {
-  TELEMETRY_CONSENT.store(consented, Ordering::Relaxed);
+  let _ = CONSENT_GENERATION.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+    if old & 1 == u64::from(consented) {
+      None
+    } else {
+      Some(old.wrapping_add(1))
+    }
+  });
 }
 
 /// Returns true if telemetry consent is currently granted.
 pub fn telemetry_consent_granted() -> bool {
-  TELEMETRY_CONSENT.load(Ordering::Relaxed)
+  CONSENT_GENERATION.load(Ordering::Acquire) & 1 != 0
 }
 
 #[inline]
@@ -112,8 +137,9 @@ pub fn enqueue(
     None => return false,
   };
 
-  if let Some(start_instant) = SESSION_START_INSTANT.get() {
-    let elapsed_ms = Instant::now().duration_since(*start_instant).as_millis();
+  let active = SESSION_START_INSTANT.lock().unwrap_or_else(|p| p.into_inner());
+  if let Some(start_instant) = *active {
+    let elapsed_ms = Instant::now().duration_since(start_instant).as_millis();
     let module = if module.is_empty() { None } else { Some(module) };
 
     let context = matches!(level, "warn" | "error").then(|| EventPayloadCtx {
@@ -133,4 +159,9 @@ pub fn enqueue(
   } else {
     false
   }
+}
+
+/// Changes on every consent transition, including revoke and reaccept.
+pub fn consent_generation() -> u64 {
+  CONSENT_GENERATION.load(Ordering::Acquire)
 }

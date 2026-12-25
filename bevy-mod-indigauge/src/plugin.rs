@@ -111,6 +111,9 @@ where
     app.add_plugins(crate::feedback::FeedbackUiPlugin);
 
     app.add_plugins(ReqwestPlugin);
+    app
+      .insert_resource(crate::remote_config::RemoteConfigService::new(config.0.clone()))
+      .add_systems(PreUpdate, crate::remote_config::maintain_remote_config);
 
     #[cfg(feature = "consent")]
     app.add_plugins(ConsentPlugin);

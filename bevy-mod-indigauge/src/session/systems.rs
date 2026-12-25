@@ -1,5 +1,6 @@
+use crate::remote_config::RemoteConfigService;
 use bevy::prelude::*;
-use indigauge_core::types::IndigaugeLogLevel;
+use indigauge_core::{state::clear_session_start_instant, types::IndigaugeLogLevel};
 use serde::Serialize;
 
 use crate::{
@@ -9,14 +10,20 @@ use crate::{
 };
 
 /// Ends the active session when exit events are observed.
-pub fn handle_exit_event<E>(exit_events: MessageReader<E>, ig: BevyIndigauge, session_key: Option<Res<SessionApiKey>>)
-where
+pub fn handle_exit_event<E>(
+  exit_events: MessageReader<E>,
+  ig: BevyIndigauge,
+  session_key: Option<Res<SessionApiKey>>,
+  commands: Commands,
+  remote: Option<ResMut<RemoteConfigService>>,
+  queue: Option<ResMut<crate::event::resources::EventQueueReceiver>>,
+) where
   E: Message + std::fmt::Debug,
 {
   if !exit_events.is_empty()
     && let Some(key) = session_key
   {
-    end_session(ig, key);
+    end_session(ig, key, commands, remote, queue);
   }
 }
 
@@ -83,9 +90,36 @@ pub fn start_default_session(mut commands: Commands) {
 ///     .run();
 /// }
 /// ```
-pub fn end_session(mut ig: BevyIndigauge, session_key: Res<SessionApiKey>) {
-  ig.flush_events(&session_key);
+pub fn end_session(
+  mut ig: BevyIndigauge,
+  session_key: Res<SessionApiKey>,
+  mut commands: Commands,
+  remote: Option<ResMut<RemoteConfigService>>,
+  queue: Option<ResMut<crate::event::resources::EventQueueReceiver>>,
+) {
+  if matches!(**ig.mode, indigauge_core::types::IndigaugeMode::Live)
+    && indigauge_core::state::telemetry_consent_granted()
+  {
+    ig.flush_events(&session_key);
+  }
+  ig.buffered_events.events.clear();
+  if let Some(receiver) = queue {
+    while receiver.try_recv().is_ok() {}
+  }
+  let _ = indigauge_core::state::drain_pending_events();
+  if let Some(mut remote) = remote {
+    remote.clear();
+  }
+  #[cfg(feature = "panic_handler")]
+  crate::session::utils::clear_panic_handler();
+  clear_session_start_instant();
+  commands.remove_resource::<SessionApiKey>();
 
+  if !matches!(**ig.mode, indigauge_core::types::IndigaugeMode::Live)
+    || !indigauge_core::state::telemetry_consent_granted()
+  {
+    return;
+  }
   match ig.runtime_client().end_session(&session_key, "ended") {
     Ok(request) => {
       ig.reqwest_client.send(request);

@@ -42,6 +42,7 @@ impl Plugin for ConsentPlugin {
           #[cfg(feature = "consent")]
           dismiss_modal_if_choice_known,
         )
+          .chain()
           .run_if(resource_changed::<IndigaugeConsentState>),
       );
 
