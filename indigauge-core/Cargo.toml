@@ -37,3 +37,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+async-compat = "0.2"
+futures-lite = "2"

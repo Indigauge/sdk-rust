@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
   session::observers::observe_start_session_event,
-  session::resources::{SessionApiKey, SessionMeta},
+  session::resources::{SessionApiKey, SessionMeta, SessionStartAttempt},
   session::systems::{handle_exit_event, handle_updated_metadata, update_metadata},
 };
 
@@ -42,6 +42,7 @@ where
   fn build(&self, app: &mut App) {
     app
       .insert_resource(SessionMeta::<M>::default())
+      .init_resource::<SessionStartAttempt>()
       .add_observer(observe_start_session_event)
       .add_systems(
         Update,

@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::config::*;
 use crate::event::resources::BufferedEvents;
-use crate::http_runtime::{BevyReqwest, ReqwestErrorEvent, ReqwestResponseEvent};
+use crate::http_runtime::{IndigaugeHttp, ReqwestErrorEvent, ReqwestResponseEvent};
 
 #[cfg(feature = "feedback")]
 use indigauge_core::types::FeedbackPayload;
@@ -23,15 +23,15 @@ use indigauge_core::types::{IndigaugeLogLevel, IndigaugeMode};
 
 /// System parameter bundling Indigauge resources and request client access.
 #[derive(SystemParam)]
-pub struct BevyIndigauge<'w, 's> {
-  pub reqwest_client: BevyReqwest<'w, 's>,
-  pub config: Res<'w, BevyIndigaugeConfig>,
+pub struct IndigaugeContext<'w, 's> {
+  pub reqwest_client: IndigaugeHttp<'w, 's>,
+  pub config: Res<'w, IndigaugeConfigResource>,
   pub buffered_events: ResMut<'w, BufferedEvents>,
-  pub log_level: Res<'w, BevyIndigaugeLogLevel>,
-  pub mode: Res<'w, BevyIndigaugeMode>,
+  pub log_level: Res<'w, IndigaugeLogLevelResource>,
+  pub mode: Res<'w, IndigaugeModeResource>,
 }
 
-impl<'w, 's> BevyIndigauge<'w, 's> {
+impl<'w, 's> IndigaugeContext<'w, 's> {
   pub(crate) fn runtime_client(&self) -> IndigaugeRuntimeClient {
     IndigaugeRuntimeClient::with_client(self.config.0.clone(), self.reqwest_client.client().clone())
   }
@@ -47,14 +47,14 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
           self
             .reqwest_client
             .send(request)
-            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               match response_disposition_for_level(&log_level, trigger.status()) {
                 Some(ResponseDisposition::Success) => info!(message = "Sent feedback screenshot"),
                 Some(ResponseDisposition::Failure) => error!(message = "Failed to send feedback screenshot"),
                 None => {},
               }
             })
-            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               if should_log_transport_error(&log_level) {
                 error!(message = "Failed to send feedback", error = ?trigger.event().error);
               }
@@ -88,7 +88,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
         Ok(request) => {
           let request = self.reqwest_client.send(request).on_response(on_response).on_error(
             |trigger: On<ReqwestErrorEvent>,
-             log_level: Res<BevyIndigaugeLogLevel>,
+             log_level: Res<IndigaugeLogLevelResource>,
              mut form: ResMut<crate::feedback::resources::FeedbackFormState>| {
               if form.pending_submission == Some(trigger.entity) {
                 form.pending_submission = None;
@@ -140,7 +140,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
           self
             .reqwest_client
             .send(request)
-            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               match response_disposition_for_level(&log_level, trigger.event().status()) {
                 Some(ResponseDisposition::Success) => info!(message = "Event batch sent successfully"),
                 Some(ResponseDisposition::Failure) => {
@@ -150,7 +150,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
                 None => {},
               }
             })
-            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               if should_log_transport_error(&log_level) {
                 error!(message = "Failed to send event batch", error = ?trigger.event().error);
               }
@@ -178,7 +178,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
           self
             .reqwest_client
             .send(request)
-            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               match response_disposition_for_level(&log_level, trigger.event().status()) {
                 Some(ResponseDisposition::Success) => info!(message = "Heartbeat sent successfully"),
                 Some(ResponseDisposition::Failure) => {
@@ -188,7 +188,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
                 None => {},
               }
             })
-            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               if should_log_transport_error(&log_level) {
                 error!(message = "Failed to send session heartbeat", error = ?trigger.event().error);
               }
@@ -227,7 +227,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
           self
             .reqwest_client
             .send(request)
-            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_response(|trigger: On<ReqwestResponseEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               match response_disposition_for_level(&log_level, trigger.event().status()) {
                 Some(ResponseDisposition::Success) => info!(message = "Metadata updated successfully"),
                 Some(ResponseDisposition::Failure) => {
@@ -237,7 +237,7 @@ impl<'w, 's> BevyIndigauge<'w, 's> {
                 None => {},
               }
             })
-            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<BevyIndigaugeLogLevel>| {
+            .on_error(|trigger: On<ReqwestErrorEvent>, log_level: Res<IndigaugeLogLevelResource>| {
               if should_log_transport_error(&log_level) {
                 error!(message = "Failed to send session metadata update", error = ?trigger.event().error);
               }

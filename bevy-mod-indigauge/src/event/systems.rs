@@ -2,15 +2,15 @@ use bevy::prelude::*;
 use indigauge_core::types::IndigaugeLogLevel;
 
 use crate::{
-  config::BevyIndigaugeLogLevel,
+  config::IndigaugeLogLevelResource,
   event::resources::{BufferedEvents, EventQueueReceiver},
   session::resources::SessionApiKey,
-  utils::BevyIndigauge,
+  utils::IndigaugeContext,
 };
 use bevy::log::error;
 
 /// Flushes buffered events immediately when batch size threshold is reached.
-pub fn maybe_flush_events(mut ig: BevyIndigauge, session_key: Option<Res<SessionApiKey>>) {
+pub fn maybe_flush_events(mut ig: IndigaugeContext, session_key: Option<Res<SessionApiKey>>) {
   if let Some(key) = session_key
     && ig.buffered_events.events.len() >= ig.config.batch_size()
   {
@@ -19,7 +19,7 @@ pub fn maybe_flush_events(mut ig: BevyIndigauge, session_key: Option<Res<Session
 }
 
 /// Periodic flush system that falls back to heartbeat when no events are pending.
-pub fn flush_events(mut ig: BevyIndigauge, session_key: Option<Res<SessionApiKey>>) {
+pub fn flush_events(mut ig: IndigaugeContext, session_key: Option<Res<SessionApiKey>>) {
   if let Some(key) = session_key
     && ig.flush_events(&key) == 0
   {
@@ -31,7 +31,7 @@ pub fn flush_events(mut ig: BevyIndigauge, session_key: Option<Res<SessionApiKey
 pub fn handle_queued_events(
   receiver: Res<EventQueueReceiver>,
   mut buffered_events: ResMut<BufferedEvents>,
-  log_level: Res<BevyIndigaugeLogLevel>,
+  log_level: Res<IndigaugeLogLevelResource>,
 ) {
   for event in receiver.try_iter() {
     match event.validate() {

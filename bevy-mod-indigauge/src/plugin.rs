@@ -25,21 +25,21 @@ pub struct IndigaugePlugin<Meta = EmptySessionMeta> {
   /// Defaults to cargo package name
   game_name: String,
   game_version: String,
-  log_level: BevyIndigaugeLogLevel,
-  mode: BevyIndigaugeMode,
+  log_level: IndigaugeLogLevelResource,
+  mode: IndigaugeModeResource,
   meta: PhantomData<Meta>,
 }
 
 impl<M> IndigaugePlugin<M> {
   /// Sets the SDK log level resource.
   pub fn log_level(mut self, log_level: IndigaugeLogLevel) -> Self {
-    self.log_level = BevyIndigaugeLogLevel(log_level);
+    self.log_level = IndigaugeLogLevelResource(log_level);
     self
   }
 
   /// Sets the SDK runtime mode.
   pub fn mode(mut self, mode: IndigaugeMode) -> Self {
-    self.mode = BevyIndigaugeMode(mode);
+    self.mode = IndigaugeModeResource(mode);
     self
   }
 }
@@ -68,8 +68,8 @@ where
       game_name: env!("CARGO_PKG_NAME").to_string(),
       public_key: std::env::var("INDIGAUGE_PUBLIC_KEY").unwrap_or_default(),
       game_version: env!("CARGO_PKG_VERSION").to_string(),
-      log_level: BevyIndigaugeLogLevel(IndigaugeLogLevel::Info),
-      mode: BevyIndigaugeMode(IndigaugeMode::Live),
+      log_level: IndigaugeLogLevelResource(IndigaugeLogLevel::Info),
+      mode: IndigaugeModeResource(IndigaugeMode::Live),
       meta: PhantomData,
     }
   }
@@ -84,7 +84,7 @@ where
       return;
     }
 
-    let config = BevyIndigaugeConfig::new(&self.game_name, &self.public_key, &self.game_version);
+    let config = IndigaugeConfigResource::new(&self.game_name, &self.public_key, &self.game_version);
 
     if matches!(*self.mode, IndigaugeMode::Live | IndigaugeMode::Dev) {
       if !config.has_public_key() && *self.mode == IndigaugeMode::Live {
@@ -111,6 +111,9 @@ where
     app.add_plugins(crate::feedback::FeedbackUiPlugin);
 
     app.add_plugins(ReqwestPlugin);
+    app
+      .insert_resource(crate::remote_config::RemoteConfigService::new(config.0.clone()))
+      .add_systems(PreUpdate, crate::remote_config::maintain_remote_config);
 
     #[cfg(feature = "consent")]
     app.add_plugins(ConsentPlugin);

@@ -326,3 +326,126 @@ fn track_counter(mut counter: Local<u32>) {
 | 0.17   | 0.5                |
 | 0.16   | 0.4                |
 | 0.15   | 0.1, 0.2, 0.3      |
+
+## Remote configuration and experiments
+
+Read local defaults unless a consenting live session has resolved remote configuration.
+No requests are made automatically; choose a boundary such as level start or a settings screen.
+The plugin performs network requests on the I/O task pool and polls results without blocking gameplay.
+
+```rust,no_run
+use bevy::prelude::*;
+use bevy_mod_indigauge::prelude::*;
+
+fn refresh_for_level(mut remote: IndigaugeRemoteConfig) {
+  // Returns false if a fetch is already in flight or the session is ineligible.
+  remote.refresh();
+}
+
+fn begin_tutorial(mut remote: IndigaugeRemoteConfig) {
+  let snapshot = remote.snapshot();
+  let enabled = snapshot.boolean("tutorial.enabled", true);
+  let steps = snapshot.number("tutorial.steps", 3.0);
+  let theme = snapshot.string("hud.theme", "normal");
+  // Apply enabled, steps and theme to the actual tutorial/skip flow here.
+  // Both treatment and control can influence gameplay. Report the exact
+  // assignment only after it has actually been applied (not merely read).
+  // Replace this ID with your experiment's ID.
+  let _tutorial_settings = (enabled, steps, theme);
+  if let Some(ticket) = snapshot.exposure_ticket("01900000-0000-7000-8000-000000000001") {
+    // Queue from the system which actually presents the assigned flow.
+    remote.record_exposure(ticket);
+  }
+}
+
+fn poll_exposure(mut remote: IndigaugeRemoteConfig) {
+  if let Some(Ok(ExposureOutcome::Recorded | ExposureOutcome::AlreadyRecorded)) =
+    remote.take_exposure_result()
+  {
+    // Exposure is accepted; related conversion telemetry can follow.
+  }
+}
+```
+
+Use the ordinary session flow and consent UI; Dev/Disabled mode or a missing/declined
+consent choice never fetches remote values. Without the optional consent UI, explicitly
+set user consent through the core SDK consent API before starting a live session.
+When a session ends, consent changes, or the session token changes, pending native
+requests are cancelled and previous snapshot reads fall back to their local default.
+Do not persist remotely resolved values or use previously copied values after logout.
+A failed fetch clears the current remote configuration. A stale exposure causes
+refresh, but never synthesizes an exposure for another variant or revision.
+Observe `take_refresh_result()` and `take_exposure_result()` before queueing subsequent
+requests; they report completion once. A rejected/busy/backoff operation can be retried
+later if still relevant to the actual displayed variant, not in a tight frame loop.
+The SDK handles HTTP rate-limit backoff; the server deduplicates valid repeated exposures.
+Remote config is not a secret store.
+
+Run the native localhost Bevy integration check independently (no production API calls):
+
+~~~sh
+cargo test --locked --offline -p bevy-mod-indigauge --lib remote_config_bevy_public_api -- --ignored --test-threads=1
+~~~
+### Loading configuration before entering a game state
+
+Once the game has established a consenting live session, set the next state
+to `LoadingConfig`. The helper starts the same nonblocking refresh used by
+`IndigaugeRemoteConfig::refresh()`, then triggers
+`IndigaugeRemoteConfigLoadedEvent` exactly once for the accepted load, with
+`result: Result<(), RemoteConfigError>`. Ineligible, busy, backoff, HTTP,
+cancelled, or timed-out loads also finish with an error. No automatic
+exposure is recorded.
+
+```rust,no_run
+use bevy::prelude::*;
+use bevy_mod_indigauge::prelude::*;
+
+#[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum GameState {
+    #[default]
+    Menu,
+    LoadingConfig,
+    Playing,
+    OfflineFallback,
+}
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(IndigaugePlugin::<EmptySessionMeta>::default())
+        .init_state::<GameState>()
+        .add_systems(OnEnter(GameState::LoadingConfig), load_remote_config)
+        .add_observer(config_loaded)
+        .run();
+}
+
+fn config_loaded(
+    load: On<IndigaugeRemoteConfigLoadedEvent>,
+    mut next: ResMut<NextState<GameState>>,
+) {
+    next.set(match load.result {
+        Ok(()) => GameState::Playing,
+        Err(_) => GameState::OfflineFallback,
+    });
+}
+```
+
+If local defaults are always acceptable, replace the custom observer with
+`.add_observer(switch_state_after_remote_config_load(GameState::Playing))`
+to advance after either outcome, just like the session initialization
+observer helper. Repeated helper calls while one load is pending coalesce
+into its single completion. A separate manual refresh or its unconsumed
+result is left untouched; the helper reports `Busy` in that case.
+For manual calls, continue to use `take_refresh_result()`; the helper alone
+uses the event. Read the snapshot only after the successful completion when
+you need remote values.
+
+The old released prelude names `BevyIndigaugeLogLevel` and
+`BevyIndigaugeMode` remain compatibility aliases. Prefer
+`IndigaugeLogLevelResource` and `IndigaugeModeResource`.
+
+Native state-loading regression (uses a real localhost mock server):
+
+~~~sh
+cargo test --locked --offline -p bevy-mod-indigauge --lib remote_config_state_load -- --ignored --test-threads=1
+~~~

@@ -28,7 +28,13 @@ impl IndigaugeConfig {
     }
   }
 
-  /// Returns `true` if a non-empty public key is configured.
+  /// Overrides the ingest URL, e.g. for a local test server.
+  pub fn with_api_base(mut self, base: impl Into<String>) -> Self {
+    self.api_base = base.into();
+    self
+  }
+
+  /// Returns true if a non-empty public key is configured.
   pub fn has_public_key(&self) -> bool {
     !self.public_key.trim().is_empty()
   }

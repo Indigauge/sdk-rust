@@ -3,6 +3,7 @@
 pub mod event;
 pub mod hardware;
 pub mod http;
+pub mod remote_config;
 pub mod runtime;
 pub mod state;
 pub mod types {
@@ -25,6 +26,7 @@ pub mod prelude {
   };
   #[cfg(not(target_family = "wasm"))]
   pub use crate::http::{SdkBlockingHttpClient, send_request_blocking};
+  pub use crate::remote_config::*;
   #[cfg(not(target_family = "wasm"))]
   pub use crate::runtime::IndigaugeBlockingRuntimeClient;
   pub use crate::runtime::IndigaugeRuntimeClient;

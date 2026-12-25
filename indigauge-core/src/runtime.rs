@@ -16,6 +16,7 @@ use crate::http::SdkBlockingHttpClient;
 pub struct IndigaugeRuntimeClient {
   config: IndigaugeConfig,
   client: Client,
+  remote_config: std::sync::OnceLock<crate::remote_config::RemoteConfigClient>,
 }
 
 impl IndigaugeRuntimeClient {
@@ -24,14 +25,26 @@ impl IndigaugeRuntimeClient {
     Self {
       config,
       client: Client::new(),
+      remote_config: std::sync::OnceLock::new(),
     }
   }
 
   /// Creates a runtime client with a caller-supplied reqwest async client.
   pub fn with_client(config: IndigaugeConfig, client: Client) -> Self {
-    Self { config, client }
+    Self {
+      config,
+      client,
+      remote_config: std::sync::OnceLock::new(),
+    }
   }
 
+  /// The session-scoped remote config client. Bind the accepted session token
+  /// after successful session start and clear it when ending the session.
+  pub fn remote_config(&self) -> &crate::remote_config::RemoteConfigClient {
+    self
+      .remote_config
+      .get_or_init(|| crate::remote_config::RemoteConfigClient::new(self.config.clone()))
+  }
   /// Returns the SDK config.
   pub fn config(&self) -> &IndigaugeConfig {
     &self.config

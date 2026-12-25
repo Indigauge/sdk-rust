@@ -7,7 +7,7 @@ use bevy::{picking::hover::Hovered, ui::Pressed, ui_widgets::Button};
 use std::fs;
 
 use crate::{
-  config::BevyIndigaugeConfig,
+  config::IndigaugeConfigResource,
   consent::{
     events::IndigaugeConsentSelectedEvent,
     resources::{IndigaugeConsentChoice, IndigaugeConsentState},
@@ -36,7 +36,7 @@ type DeclineConsentInteractionQuery<'w, 's> =
 
 /// Loads persisted telemetry consent from the user's preference folder.
 #[cfg(not(target_family = "wasm"))]
-pub fn load_persisted_consent(config: Res<BevyIndigaugeConfig>, mut consent_state: ResMut<IndigaugeConsentState>) {
+pub fn load_persisted_consent(config: Res<IndigaugeConfigResource>, mut consent_state: ResMut<IndigaugeConsentState>) {
   let Some(path) = consent_file_path(config.game_name()) else {
     return;
   };
@@ -53,11 +53,11 @@ pub fn load_persisted_consent(config: Res<BevyIndigaugeConfig>, mut consent_stat
 
 /// Loads persisted telemetry consent from the user's preference folder.
 #[cfg(target_family = "wasm")]
-pub fn load_persisted_consent(_config: Res<BevyIndigaugeConfig>, _consent_state: ResMut<IndigaugeConsentState>) {}
+pub fn load_persisted_consent(_config: Res<IndigaugeConfigResource>, _consent_state: ResMut<IndigaugeConsentState>) {}
 
 /// Persists telemetry consent choice to the user's preference folder.
 #[cfg(not(target_family = "wasm"))]
-pub fn persist_consent_choice(config: Res<BevyIndigaugeConfig>, consent_state: Res<IndigaugeConsentState>) {
+pub fn persist_consent_choice(config: Res<IndigaugeConfigResource>, consent_state: Res<IndigaugeConsentState>) {
   if !consent_state.persist_to_disk {
     return;
   }
@@ -81,7 +81,7 @@ pub fn persist_consent_choice(config: Res<BevyIndigaugeConfig>, consent_state: R
 
 /// Persists telemetry consent choice to the user's preference folder.
 #[cfg(target_family = "wasm")]
-pub fn persist_consent_choice(_config: Res<BevyIndigaugeConfig>, _consent_state: Res<IndigaugeConsentState>) {}
+pub fn persist_consent_choice(_config: Res<IndigaugeConfigResource>, _consent_state: Res<IndigaugeConsentState>) {}
 
 /// Synchronizes current consent state into indigauge-core global consent gate.
 pub fn sync_core_consent_flag(consent_state: Res<IndigaugeConsentState>) {
@@ -95,16 +95,28 @@ pub fn enforce_consent_gate(
   session_key: Option<Res<SessionApiKey>>,
   mut buffered_events: ResMut<BufferedEvents>,
   mut queue_receiver: Option<ResMut<EventQueueReceiver>>,
+  remote: Option<ResMut<crate::remote_config::RemoteConfigService>>,
+  attempt: Option<ResMut<crate::session::resources::SessionStartAttempt>>,
 ) {
   if consent_state.choice == IndigaugeConsentChoice::Accepted {
     return;
   }
 
+  if let Some(mut attempt) = attempt {
+    attempt.cancel(&mut commands);
+  }
+  if let Some(mut remote) = remote {
+    remote.clear();
+  }
   if session_key.is_some() {
+    #[cfg(feature = "panic_handler")]
+    crate::session::utils::clear_panic_handler();
+    indigauge_core::state::clear_session_start_instant();
     commands.remove_resource::<SessionApiKey>();
   }
 
   buffered_events.events.clear();
+  let _ = indigauge_core::state::drain_pending_events();
 
   if let Some(receiver) = queue_receiver.as_mut() {
     while receiver.try_recv().is_ok() {}

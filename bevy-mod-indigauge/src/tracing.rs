@@ -1,4 +1,4 @@
-use crate::config::BevyIndigaugeLogLevel;
+use crate::config::IndigaugeLogLevelResource;
 use bevy::log::Level;
 use indigauge_core::state::enqueue;
 use indigauge_core::tracing::IndigaugeSink;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 pub use indigauge_core::tracing::IndigaugeLayer;
 
-impl BevyIndigaugeLogLevel {
+impl IndigaugeLogLevelResource {
   /// Returns a lowercase string representation of the configured log level.
   pub fn as_str(&self) -> &'static str {
     match **self {
@@ -20,14 +20,14 @@ impl BevyIndigaugeLogLevel {
   }
 }
 
-impl From<&Level> for BevyIndigaugeLogLevel {
+impl From<&Level> for IndigaugeLogLevelResource {
   fn from(level: &Level) -> Self {
     match *level {
-      Level::ERROR => BevyIndigaugeLogLevel(IndigaugeLogLevel::Error),
-      Level::WARN => BevyIndigaugeLogLevel(IndigaugeLogLevel::Warn),
-      Level::INFO => BevyIndigaugeLogLevel(IndigaugeLogLevel::Info),
-      Level::DEBUG => BevyIndigaugeLogLevel(IndigaugeLogLevel::Debug),
-      Level::TRACE => BevyIndigaugeLogLevel(IndigaugeLogLevel::Silent),
+      Level::ERROR => IndigaugeLogLevelResource(IndigaugeLogLevel::Error),
+      Level::WARN => IndigaugeLogLevelResource(IndigaugeLogLevel::Warn),
+      Level::INFO => IndigaugeLogLevelResource(IndigaugeLogLevel::Info),
+      Level::DEBUG => IndigaugeLogLevelResource(IndigaugeLogLevel::Debug),
+      Level::TRACE => IndigaugeLogLevelResource(IndigaugeLogLevel::Silent),
     }
   }
 }
